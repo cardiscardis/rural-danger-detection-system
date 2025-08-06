@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>RDDS - Rural Danger Detection System</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; background: #1a1a1a; color: white; }
+        .header { background: #2c3e50; padding: 1rem; text-align: center; }
+        .container { display: grid; grid-template-columns: 2fr 1fr; gap: 1rem; padding: 1rem; height: calc(100vh - 80px); }
+        .video-section { background: #2c2c2c; border-radius: 8px; padding: 1rem; }
+        .controls { margin-bottom: 1rem; }
+        .btn { padding: 0.5rem 1rem; margin: 0.25rem; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; }
+        .btn-start { background: #27ae60; color: white; }
+        .btn-stop { background: #e74c3c; color: white; }
+        .btn:hover { opacity: 0.8; }
+        #simulationCanvas { width: 100%; max-width: 640px; }
+        .alerts-section { background: #2c2c2c; border-radius: 8px; padding: 1rem; }
+        .alert-item { background: #e74c3c; padding: 0.5rem; margin: 0.5rem 0; border-radius: 4px; border-left: 4px solid #c0392b; }
+        .alert-item.weapon { background: #e74c3c; }
+        .alert-item.intruder { background: #f39c12; }
+        .alert-item.wild_animal { background: #8e44ad; }
+        .alert-item.warning { background: #e67e22; border-left: 4px solid #d35400; }
+        .status { padding: 0.5rem; margin: 0.5rem 0; border-radius: 4px; }
+        .status.active { background: #27ae60; }
+        .status.inactive { background: #7f8c8d; }
+        .threat-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(231, 76, 60, 0.3); z-index: 1000; display: none; }
+        .threat-popup { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #e74c3c; padding: 2rem; border-radius: 8px; z-index: 1001; display: none; }
+        .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; margin: 1rem 0; }
+        .stat-card { background: #34495e; padding: 1rem; border-radius: 4px; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🛡️ Rural Danger Detection System (RDDS) - Lite Demo</h1>
+        <p>AI-Powered Safety Monitoring for Rural Environments</p>
+    </div>
+
+    <div class="container">
+        <div class="video-section">
+            <div class="controls">
+                <button class="btn btn-start" onclick="startMonitoring()">🎥 Start Monitoring</button>
+                <button class="btn btn-stop" onclick="stopMonitoring()">⏹️ Stop Monitoring</button>
+            </div>
+            
+            <div class="status inactive" id="status">
+                📡 System Status: Inactive
+            </div>
+
+            <canvas id="simulationCanvas" width="640" height="480" style="border: 2px solid #555; border-radius: 4px; background: #2c3e50;"></canvas>
+
+            <div class="stats">
+                <div class="stat-card">
+                    <h3 id="threatCount">0</h3>
+                    <p>Threats Detected</p>
+                </div>
+                <div class="stat-card">
+                    <h3 id="uptime">00:00:00</h3>
+                    <p>Monitoring Time</p>
+                </div>
+                <div class="stat-card">
+                    <h3 id="fps">0</h3>
+                    <p>FPS</p>
+                </div>
+            </div>
+        </div>
+
+        <div class="alerts-section">
+            <h2>🚨 Recent Alerts</h2>
+            <div id="alertsList">
+                <p style="color: #7f8c8d;">No alerts yet. System monitoring inactive.</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="threat-overlay" id="threatOverlay"></div>
+    <div class="threat-popup" id="threatPopup">
+        <h2>⚠️ THREAT DETECTED!</h2>
+        <p id="threatDetails"></p>
+        <button class="btn btn-stop" onclick="dismissThreat()">Acknowledge</button>
+    </div>
+
+    <script>
+        const socket = io();
+        let monitoringActive = false;
+        let startTime = null;
+        let threatCount = 0;
+        let frameCount = 0;
+
+        socket.on('simulation_frame', function(data) {
+            // Update AI-powered display
+            const canvas = document.getElementById('simulationCanvas');
+            const ctx = canvas.getContext('2d');
+            
+            // Clear and draw background
+            ctx.fillStyle = '#1a1a1a';
+            ctx.fillRect(0, 0, 640, 480);
+            
+            // Draw grid pattern
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 1;
+            for(let i = 0; i < 640; i += 40) {
+                ctx.beginPath();
+                ctx.moveTo(i, 0);
+                ctx.lineTo(i, 480);
+                ctx.stroke();
+            }
+            for(let i = 0; i < 480; i += 40) {
+                ctx.beginPath();
+                ctx.moveTo(0, i);
+                ctx.lineTo(640, i);
+                ctx.stroke();
+            }
+            
+            // AI Status header
+            const isGemmaActive = data.ai_status === 'GEMMA-3 ACTIVE';
+            ctx.fillStyle = isGemmaActive ? '#27ae60' : '#f39c12';
+            ctx.font = 'bold 24px Arial';
+            ctx.fillText(`🤖 ${data.ai_status}`, 150, 120);
+            
+            ctx.fillStyle = '#ecf0f1';
+            ctx.font = '18px Arial';
+            ctx.fillText('Rural Danger Detection System', 170, 150);
+            
+            ctx.font = '16px Arial';
+            ctx.fillStyle = '#3498db';
+            ctx.fillText('🔍 AI-Powered Threat Analysis', 190, 180);
+            
+            ctx.fillStyle = '#95a5a6';
+            ctx.font = '14px Arial';
+            ctx.fillText('📅 ' + data.timestamp, 200, 210);
+            
+            // Animate AI processing indicator
+            const pulse = Math.sin(Date.now() / 400) * 0.5 + 0.5;
+            ctx.fillStyle = `rgba(52, 152, 219, ${pulse})`;
+            ctx.beginPath();
+            ctx.arc(320, 260, 20, 0, 2 * Math.PI);
+            ctx.fill();
+            
+            // AI brain visualization
+            ctx.strokeStyle = `rgba(52, 152, 219, ${pulse * 0.7})`;
+            ctx.lineWidth = 2;
+            for(let i = 0; i < 6; i++) {
+                const angle = (i * Math.PI * 2 / 6) + (Date.now() / 1000);
+                const x1 = 320 + Math.cos(angle) * 25;
+                const y1 = 260 + Math.sin(angle) * 25;
+                const x2 = 320 + Math.cos(angle) * 35;
+                const y2 = 260 + Math.sin(angle) * 35;
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+            }
+            
+            // Add scanning line effect
+            const scanY = (Date.now() / 25) % 480;
+            ctx.strokeStyle = `rgba(46, 204, 113, 0.4)`;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, scanY);
+            ctx.lineTo(640, scanY);
+            ctx.stroke();
+            
+            // Enhanced status indicators
+            ctx.fillStyle = isGemmaActive ? '#27ae60' : '#f39c12';
+            ctx.font = '12px Arial';
+            ctx.fillText(`● Gemma-3 AI: ${isGemmaActive ? 'CONNECTED' : 'SIMULATION'}`, 50, 380);
+            ctx.fillStyle = '#27ae60';
+            ctx.fillText('● Threat Analysis: ACTIVE', 50, 400);
+            ctx.fillText('● Pattern Recognition: ENABLED', 50, 420);
+            ctx.fillText(`● Total Detections: ${data.total_threats || 0}`, 50, 440);
+            
+            frameCount++;
+        });
+
+        socket.on('threat_detected', function(data) {
+            threatCount++;
+            document.getElementById('threatCount').textContent = threatCount;
+            
+            // Enhanced threat popup with AI details
+            const urgencyColor = data.urgency === 'high' ? '#e74c3c' : data.urgency === 'medium' ? '#f39c12' : '#f1c40f';
+            document.getElementById('threatDetails').innerHTML = `
+                <div style="border-left: 4px solid ${urgencyColor}; padding-left: 10px;">
+                    <strong>🚨 ${data.threat_type.toUpperCase()}</strong><br>
+                    <strong>Description:</strong> ${data.description || 'AI detected threat'}<br>
+                    <strong>Confidence:</strong> ${(data.confidence * 100).toFixed(1)}%<br>
+                    <strong>Urgency:</strong> <span style="color: ${urgencyColor}">${data.urgency.toUpperCase()}</span><br>
+                    <strong>Location:</strong> ${data.location}<br>
+                    <strong>Scene:</strong> ${data.scene || 'Rural area'}<br>
+                    <strong>Time:</strong> ${new Date(data.timestamp).toLocaleTimeString()}
+                </div>
+            `;
+            document.getElementById('threatOverlay').style.display = 'block';
+            document.getElementById('threatPopup').style.display = 'block';
+            
+            // Add to alerts list
+            addAlert(data);
+            
+            // Play alert sound
+            try {
+                new Audio('data:audio/wav;base64,UklGRnoGAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQoGAACBhYqFbF1fdJivrJBhNjVgodDbq2EcBj+a2/LDciUFLIHO8tiJNwgZaLvt559NEAxQp+PwtmMcBjiR1/LMeSwFJHfH8N2QQAoUXrTp66hVFApGn+DyvmwhBSuBzvLZiTYIG2m98OScTgwOUarm7blmGgU7k9n1unEiBC13yO/eizEIHWq+8+OWT').play();
+            } catch(e) {}
+        });
+        
+        socket.on('threat_warning', function(data) {
+            // Show frequency-based warnings
+            if (data.warnings && data.warnings.length > 0) {
+                const warning = data.warnings[0];
+                const warningDiv = document.createElement('div');
+                warningDiv.className = 'alert-item warning';
+                warningDiv.style.background = warning.severity === 'critical' ? '#c0392b' : '#e67e22';
+                warningDiv.innerHTML = `
+                    <strong>⚠️ ${warning.type.toUpperCase()}</strong><br>
+                    ${warning.message}<br>
+                    <small><strong>Recommendation:</strong> ${warning.recommendation}</small>
+                `;
+                document.getElementById('alertsList').insertBefore(warningDiv, document.getElementById('alertsList').firstChild);
+            }
+        });
+        
+        socket.on('system_status', function(data) {
+            const statusEl = document.getElementById('status');
+            statusEl.className = 'status active';
+            statusEl.innerHTML = `📡 ${data.message} ${data.ai_available ? '🤖' : '🔄'}`;
+        });
+
+        socket.on('error', function(data) {
+            console.log('Error:', data.message);
+        });
+
+        function startMonitoring() {
+            if (!monitoringActive) {
+                socket.emit('start_monitoring');
+                monitoringActive = true;
+                startTime = Date.now();
+                document.getElementById('status').className = 'status active';
+                document.getElementById('status').textContent = '📡 System Status: Active - Monitoring for threats';
+                document.getElementById('alertsList').innerHTML = '<p style="color: #27ae60;">✅ System active. Monitoring for threats...</p>';
+                
+                // Start uptime counter
+                setInterval(updateUptime, 1000);
+                setInterval(updateFPS, 1000);
+            }
+        }
+
+        function stopMonitoring() {
+            if (monitoringActive) {
+                socket.emit('stop_monitoring');
+                monitoringActive = false;
+                document.getElementById('status').className = 'status inactive';
+                document.getElementById('status').textContent = '📡 System Status: Inactive';
+                const canvas = document.getElementById('simulationCanvas');
+                const ctx = canvas.getContext('2d');
+                ctx.fillStyle = '#34495e';
+                ctx.fillRect(0, 0, 640, 480);
+                ctx.fillStyle = '#ecf0f1';
+                ctx.font = '20px Arial';
+                ctx.fillText('System Offline', 250, 240);
+            }
+        }
+
+        function dismissThreat() {
+            document.getElementById('threatOverlay').style.display = 'none';
+            document.getElementById('threatPopup').style.display = 'none';
+        }
+
+        function addAlert(data) {
+            const alertsList = document.getElementById('alertsList');
+            const alertDiv = document.createElement('div');
+            alertDiv.className = `alert-item ${data.threat_type}`;
+            
+            const urgencyIcon = data.urgency === 'high' ? '🔴' : data.urgency === 'medium' ? '🟡' : '🟢';
+            alertDiv.innerHTML = `
+                <strong>${urgencyIcon} ${data.threat_type.toUpperCase()}</strong><br>
+                <small>${data.description || 'AI threat detection'}</small><br>
+                <small>Confidence: ${(data.confidence * 100).toFixed(1)}% | Urgency: ${data.urgency} | ${data.location} | ${new Date(data.timestamp).toLocaleTimeString()}</small>
+            `;
+            alertsList.insertBefore(alertDiv, alertsList.firstChild);
+            
+            // Keep only last 10 alerts
+            while (alertsList.children.length > 10) {
+                alertsList.removeChild(alertsList.lastChild);
+            }
+        }
+
+        function updateUptime() {
+            if (monitoringActive && startTime) {
+                const elapsed = Date.now() - startTime;
+                const hours = Math.floor(elapsed / 3600000);
+                const minutes = Math.floor((elapsed % 3600000) / 60000);
+                const seconds = Math.floor((elapsed % 60000) / 1000);
+                document.getElementById('uptime').textContent = 
+                    `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+            }
+        }
+
+        function updateFPS() {
+            document.getElementById('fps').textContent = Math.round(frameCount / 1);
+            frameCount = 0;
+        }
+
+        // Auto-dismiss threat popup after 10 seconds
+        setInterval(() => {
+            if (document.getElementById('threatPopup').style.display === 'block') {
+                setTimeout(dismissThreat, 10000);
+            }
+        }, 1000);
+    </script>
+</body>
+</html>
